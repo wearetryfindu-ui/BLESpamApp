@@ -1,0 +1,87 @@
+name: Build BLESpam TIPA (TrollStore)
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build .tipa on Linux
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install clang + lld + zip + curl
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang lld zip curl git
+
+      - name: Install ldid (pre-built)
+        run: |
+          sudo curl -fsSL \
+            "https://github.com/ProcursusTeam/ldid/releases/download/v2.1.5-procursus7/ldid_linux_x86_64" \
+            -o /usr/local/bin/ldid
+          sudo chmod +x /usr/local/bin/ldid
+          echo "ldid installed at $(which ldid)"
+
+      - name: Download iOS 16.5 SDK
+        run: |
+          mkdir -p /opt/sdks
+          git clone --depth=1 --filter=blob:none --sparse \
+            https://github.com/theos/sdks.git /tmp/theos-sdks
+          cd /tmp/theos-sdks
+          git sparse-checkout set iPhoneOS16.5.sdk
+          cp -r iPhoneOS16.5.sdk /opt/sdks/
+          echo "SDK ready: $(ls /opt/sdks/)"
+
+      - name: Compile binary (arm64)
+        run: |
+          clang \
+            -target arm64-apple-ios15.0 \
+            -isysroot /opt/sdks/iPhoneOS16.5.sdk \
+            -fobjc-arc \
+            -fuse-ld=lld \
+            -framework UIKit \
+            -framework CoreBluetooth \
+            -framework CoreFoundation \
+            -framework CoreGraphics \
+            -framework QuartzCore \
+            -o /tmp/BLESpam \
+            src/main.m
+          file /tmp/BLESpam
+
+      - name: Assemble .app bundle
+        run: |
+          mkdir -p /tmp/BLESpam.app
+          cp /tmp/BLESpam /tmp/BLESpam.app/BLESpam
+          cp src/Info.plist /tmp/BLESpam.app/Info.plist
+          echo "Bundle: $(ls -la /tmp/BLESpam.app/)"
+
+      - name: Sign with ldid
+        run: |
+          ldid -SBLESpamApp/Resources/entitlements.plist /tmp/BLESpam.app/BLESpam
+          echo "Signed OK"
+          ldid -e /tmp/BLESpam.app/BLESpam | head -10
+
+      - name: Package .tipa
+        run: |
+          mkdir -p /tmp/tipa/Payload
+          cp -r /tmp/BLESpam.app /tmp/tipa/Payload/BLESpam.app
+          cd /tmp/tipa
+          zip -r BLESpam.ipa Payload/
+          cp BLESpam.ipa BLESpam.tipa
+          echo "Size: $(du -sh BLESpam.tipa)"
+          cp BLESpam.tipa $GITHUB_WORKSPACE/
+          cp BLESpam.ipa  $GITHUB_WORKSPACE/
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: BLESpam-TrollStore
+          path: |
+            BLESpam.tipa
+            BLESpam.ipa
+          retention-days: 30
